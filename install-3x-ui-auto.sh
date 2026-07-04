@@ -42,14 +42,38 @@ export XUI_PASSWORD="$PANEL_PASS"
 export XUI_WEB_BASE_PATH="$PANEL_PATH"
 export XUI_PANEL_PORT="$PANEL_PORT"
 
-VERSION=v2.9.4 && bash <(curl -Ls "https://raw.githubusercontent.com/mhsanaei/3x-ui/$VERSION/install.sh") $VERSION
+VERSION="${XUI_VERSION:-v2.9.4}"
+# Принудительно убираем TTY у install.sh: это гарантирует non-interactive режим.
+bash <(curl -Ls "https://raw.githubusercontent.com/mhsanaei/3x-ui/${VERSION}/install.sh") "${VERSION}" </dev/null
+
+XUI_BIN="$(command -v x-ui || true)"
+if [[ -z "$XUI_BIN" && -x /usr/local/x-ui/x-ui ]]; then
+  XUI_BIN="/usr/local/x-ui/x-ui"
+fi
+if [[ -z "$XUI_BIN" ]]; then
+  echo "x-ui CLI не найден после установки."
+  exit 1
+fi
 
 # На всякий случай выставим параметры панели еще раз
-x-ui setting -username "$PANEL_USER" -password "$PANEL_PASS" -port "$PANEL_PORT" -webBasePath "$PANEL_PATH" >/dev/null
-systemctl restart x-ui
+"$XUI_BIN" setting -username "$PANEL_USER" -password "$PANEL_PASS" -port "$PANEL_PORT" -webBasePath "$PANEL_PATH" >/dev/null
+systemctl restart x-ui 2>/dev/null || true
 sleep 2
 
-API_TOKEN="$(x-ui setting -getApiToken true 2>/dev/null | awk '/apiToken:/ {print $2; exit}')"
+API_TOKEN=""
+for _ in {1..20}; do
+  API_TOKEN="$("$XUI_BIN" setting -getApiToken true 2>/dev/null | awk '/apiToken:/ {print $2; exit}')"
+  [[ -n "${API_TOKEN:-}" ]] && break
+  sleep 1
+done
+
+# Фолбек: токен может быть записан инсталлером в /etc/x-ui/install-result.env
+if [[ -z "${API_TOKEN:-}" && -r /etc/x-ui/install-result.env ]]; then
+  # shellcheck disable=SC1091
+  source /etc/x-ui/install-result.env
+  API_TOKEN="${API_TOKEN:-${XUI_API_TOKEN:-}}"
+fi
+
 if [[ -z "${API_TOKEN:-}" ]]; then
   echo "Не удалось получить API token из x-ui."
   exit 1
